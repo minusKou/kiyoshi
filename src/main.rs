@@ -1,4 +1,5 @@
 mod handler;
+mod presence;
 
 use serenity::prelude::*;
 use std::env;

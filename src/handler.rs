@@ -10,5 +10,6 @@ pub struct Handler;
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
         println!("{} is connected!", ready.user.name);
+        presence::apply_custom_presence(&ctx);
     }
 }
