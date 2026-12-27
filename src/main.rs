@@ -14,6 +14,8 @@ impl EventHandler for Handler {
 
 #[tokio::main]
 async fn main() {
+    let _ = dotenvy::dotenv();
+
     let token = env::var("DISCORD_TOKEN").expect("Expected DISCORD_TOKEN in env");
     let intents = GatewayIntents::GUILD_MESSAGES | GatewayIntents::MESSAGE_CONTENT;
 
