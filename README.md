@@ -65,6 +65,7 @@ To change a rule, start in `db.rs`. To change how something looks, start in `rev
 ## Working on it
 
 - `cargo test` checks the rules without connecting to Discord.
+- Only one copy of the bot can run at a time. While it runs, other programs can't open `kiyoshi.db`.
 - Use one branch per feature, and merge it into `main` once it works in Discord.
 - Commit messages look like `feat(invite): add expiry`. Common types are `feat`, `fix`, `docs` and `chore`.
 

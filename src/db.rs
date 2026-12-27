@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
@@ -12,6 +13,11 @@ pub const REVIEW_PLAYERS: &str = "review_player_invites";
 
 const SCHEMA: &str = "
 PRAGMA foreign_keys = ON;
+
+-- Keeps the file locked while the bot runs, so a second copy can't start.
+PRAGMA locking_mode = EXCLUSIVE;
+BEGIN EXCLUSIVE;
+COMMIT;
 
 CREATE TABLE IF NOT EXISTS invites (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -244,6 +250,7 @@ pub struct Db {
 impl Db {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(1))?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -490,6 +497,19 @@ mod tests {
 
     fn db() -> Db {
         Db::open(":memory:").unwrap()
+    }
+
+    #[test]
+    fn only_one_copy_can_open_the_database() {
+        let path = std::env::temp_dir().join(format!("kiyoshi-{}.db", std::process::id()));
+        let first = Db::open(&path).unwrap();
+        let second = Db::open(&path);
+        assert!(matches!(second, Err(DbError::Sqlite(_))));
+
+        drop(first);
+        let after_stopping = Db::open(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(after_stopping.is_ok());
     }
 
     /// A database where Alice is already whitelisted, so she can invite others.

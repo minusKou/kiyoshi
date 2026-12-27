@@ -24,7 +24,8 @@ async fn main() {
         .parse()
         .expect("REVIEW_CHANNEL_ID must be a number");
 
-    let db = db::Db::open("kiyoshi.db").expect("Failed to open database");
+    let db = db::Db::open("kiyoshi.db")
+        .expect("Failed to open database. Is another copy of the bot running?");
 
     let mut client = Client::builder(&token, GatewayIntents::GUILDS)
         .event_handler(handler::Handler {
