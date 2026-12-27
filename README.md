@@ -33,6 +33,7 @@ Nobody can join without a code, so staff start by making one for themselves.
 | `/whitelist` | Everyone | Join with a code and a Minecraft username |
 | `/invite create` | Whitelisted players | Make a single-use code that lasts 7 days |
 | `/invite list` | Everyone | Show your own codes |
+| `/whitelist-admin remove` | Staff | Take a player off the whitelist, so they can join again |
 | `/invite-admin create` | Staff | Make a code, with optional uses and expiry |
 | `/invite-admin list` | Staff | Show the latest codes, optionally by creator |
 | `/invite-admin info` | Staff | Show who made a code and who used it |
@@ -44,13 +45,15 @@ Nobody can join without a code, so staff start by making one for themselves.
 
 Staff means anyone with the Manage Server permission.
 
+Each Discord account gets one Minecraft username. To change a name, staff remove the player and the player joins again with a new code. Removing is not a ban: any valid code lets them back in.
+
 ## Where things are
 
 | File | Job |
 |---|---|
 | `src/main.rs` | Reads `.env`, opens the database, starts the bot |
 | `src/handler.rs` | Receives Discord events and sends every reply, card and DM |
-| `src/whitelist.rs` | `/whitelist` |
+| `src/whitelist.rs` | `/whitelist` and `/whitelist-admin` |
 | `src/invite.rs` | `/invite` and `/invite-admin` |
 | `src/review.rs` | The review card: its look, its buttons and the DM text |
 | `src/options.rs` | Small helpers for reading command options |

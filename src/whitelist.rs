@@ -1,12 +1,15 @@
-use serenity::all::{CommandInteraction, CommandOptionType, CreateCommand, CreateCommandOption};
+use serenity::all::{
+    CommandInteraction, CommandOptionType, CreateCommand, CreateCommandOption, Permissions,
+};
 
-use crate::db::{Db, Result, Status};
+use crate::db::{Db, InviteState, Result, Status};
 use crate::options;
 
-pub const NAME: &str = "whitelist";
+pub const PLAYER: &str = "whitelist";
+pub const STAFF: &str = "whitelist-admin";
 
-pub fn register() -> CreateCommand {
-    CreateCommand::new(NAME)
+pub fn register_player() -> CreateCommand {
+    CreateCommand::new(PLAYER)
         .description("Join the whitelist with an invite code")
         .add_option(
             CreateCommandOption::new(CommandOptionType::String, "code", "Your invite code")
@@ -24,7 +27,28 @@ pub fn register() -> CreateCommand {
         )
 }
 
-pub fn run(cmd: &CommandInteraction, db: &Db) -> Result<String> {
+pub fn register_staff() -> CreateCommand {
+    CreateCommand::new(STAFF)
+        .description("Manage whitelisted players")
+        .default_member_permissions(Permissions::MANAGE_GUILD)
+        .add_option(
+            CreateCommandOption::new(
+                CommandOptionType::SubCommand,
+                "remove",
+                "Take a player off the whitelist",
+            )
+            .add_sub_option(
+                CreateCommandOption::new(
+                    CommandOptionType::String,
+                    "username",
+                    "Their Minecraft username",
+                )
+                .required(true),
+            ),
+        )
+}
+
+pub fn run_player(cmd: &CommandInteraction, db: &Db) -> Result<String> {
     let opts = cmd.data.options();
     let code = options::text(&opts, "code").unwrap_or_default();
     let username = options::text(&opts, "username").unwrap_or_default();
@@ -36,6 +60,27 @@ pub fn run(cmd: &CommandInteraction, db: &Db) -> Result<String> {
     match db.redeem(code, username, cmd.user.id.into(), &cmd.user.name)? {
         Status::Approved => Ok(format!("`{username}` is now whitelisted.")),
         _ => Ok(format!("`{username}` was sent to staff for review.")),
+    }
+}
+
+pub fn run_staff(cmd: &CommandInteraction, db: &Db) -> Result<String> {
+    let (action, opts) = options::subcommand(cmd);
+    let username = options::text(&opts, "username").unwrap_or_default();
+
+    match action {
+        "remove" => {
+            let player = db.remove_player(username, cmd.user.id.into())?;
+            let mut text = format!("`{username}` (<@{player}>) was removed from the whitelist.");
+
+            // Their codes still work, so staff can decide whether to revoke them.
+            for invite in db.list_invites(Some(player))? {
+                if invite.state == InviteState::Active {
+                    text += &format!("\nTheir code `{}` is still active.", invite.code);
+                }
+            }
+            Ok(text)
+        }
+        _ => Ok("Unknown subcommand.".into()),
     }
 }
 

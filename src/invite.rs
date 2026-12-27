@@ -1,6 +1,5 @@
 use serenity::all::{
     CommandInteraction, CommandOptionType, CreateCommand, CreateCommandOption, Permissions,
-    ResolvedOption, ResolvedValue,
 };
 
 use crate::db::{Db, Invite, PLAYER_LIMIT, REVIEW_PLAYERS, Result};
@@ -73,7 +72,7 @@ pub fn register_staff() -> CreateCommand {
 
 pub fn run_player(cmd: &CommandInteraction, db: &Db) -> Result<String> {
     let user_id = cmd.user.id.into();
-    let (action, _) = subcommand(cmd);
+    let (action, _) = options::subcommand(cmd);
 
     match action {
         "create" => Ok(describe(&db.create_player_invite(user_id)?)),
@@ -83,7 +82,7 @@ pub fn run_player(cmd: &CommandInteraction, db: &Db) -> Result<String> {
 }
 
 pub fn run_staff(cmd: &CommandInteraction, db: &Db) -> Result<String> {
-    let (action, opts) = subcommand(cmd);
+    let (action, opts) = options::subcommand(cmd);
     let code = options::text(&opts, "code").unwrap_or_default();
     let uses = options::int(&opts, "uses");
     let days = options::int(&opts, "days");
@@ -126,17 +125,6 @@ pub fn run_staff(cmd: &CommandInteraction, db: &Db) -> Result<String> {
         }
         "pending" => Ok(format!("Reposting {} card(s).", db.repost_pending()?)),
         _ => Ok("Unknown subcommand.".into()),
-    }
-}
-
-fn subcommand(cmd: &CommandInteraction) -> (&str, Vec<ResolvedOption<'_>>) {
-    match cmd.data.options().into_iter().next() {
-        Some(ResolvedOption {
-            name,
-            value: ResolvedValue::SubCommand(opts),
-            ..
-        }) => (name, opts),
-        _ => ("", vec![]),
     }
 }
 

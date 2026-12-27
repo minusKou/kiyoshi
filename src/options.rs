@@ -1,4 +1,16 @@
-use serenity::all::{ResolvedOption, ResolvedValue};
+use serenity::all::{CommandInteraction, ResolvedOption, ResolvedValue};
+
+/// The subcommand's name and its options, such as `create` in `/invite create`.
+pub fn subcommand(cmd: &CommandInteraction) -> (&str, Vec<ResolvedOption<'_>>) {
+    match cmd.data.options().into_iter().next() {
+        Some(ResolvedOption {
+            name,
+            value: ResolvedValue::SubCommand(opts),
+            ..
+        }) => (name, opts),
+        _ => ("", vec![]),
+    }
+}
 
 pub fn text<'a>(opts: &[ResolvedOption<'a>], name: &str) -> Option<&'a str> {
     opts.iter()

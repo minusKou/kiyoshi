@@ -198,6 +198,7 @@ pub enum DbError {
     Unusable(InviteState),
     AlreadyRegistered,
     AlreadyReviewed,
+    UnknownPlayer,
     NotWhitelisted,
     LimitReached(i64),
     Sqlite(rusqlite::Error),
@@ -226,6 +227,7 @@ impl fmt::Display for DbError {
                 write!(f, "That username or Discord account is already registered.")
             }
             Self::AlreadyReviewed => write!(f, "Someone else already handled this one."),
+            Self::UnknownPlayer => write!(f, "That player isn't on the whitelist."),
             Self::NotWhitelisted => write!(f, "You need to be whitelisted before inviting others."),
             Self::LimitReached(n) => write!(f, "You've used all {n} of your invites."),
             Self::Sqlite(_) => write!(f, "Something went wrong. Try again later."),
@@ -294,6 +296,22 @@ impl Db {
             Application::from_row,
         )?;
         Ok(app)
+    }
+
+    /// Takes a player off the whitelist, which frees their name and Discord account.
+    /// Returns their Discord ID.
+    pub fn remove_player(&self, mc: &str, staff: i64) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "UPDATE whitelist_entries
+             SET status = 'denied', reviewed_by = ?2, reviewed_at = unixepoch()
+             WHERE mc_uname = ?1 AND status != 'denied'
+             RETURNING dc_id",
+            params![mc.trim(), staff],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(DbError::UnknownPlayer)
     }
 
     /// Pending applications whose review card hasn't been posted yet.
@@ -611,5 +629,21 @@ mod tests {
         db.redeem(&second, "notch", CAT, "real").unwrap();
         let undo = db.review(id, Status::Denied, Status::Approved, STAFF);
         assert!(matches!(undo, Err(DbError::AlreadyRegistered)));
+    }
+
+    #[test]
+    fn removed_players_can_join_again() {
+        let db = db_with_alice();
+        let code = db.create_player_invite(ALICE).unwrap().code;
+        assert_eq!(db.remove_player("aLICE", STAFF).unwrap(), ALICE);
+
+        // Removed players can't invite, and can't be removed twice.
+        let invite = db.create_player_invite(ALICE);
+        assert!(matches!(invite, Err(DbError::NotWhitelisted)));
+        let again = db.remove_player("Alice", STAFF);
+        assert!(matches!(again, Err(DbError::UnknownPlayer)));
+
+        let status = db.redeem(&code, "Alice", ALICE, "alice").unwrap();
+        assert_eq!(status, Status::Pending);
     }
 }

@@ -24,7 +24,8 @@ impl EventHandler for Handler {
         presence::apply_custom_presence(&ctx);
 
         let commands = vec![
-            whitelist::register(),
+            whitelist::register_player(),
+            whitelist::register_staff(),
             invite::register_player(),
             invite::register_staff(),
         ];
@@ -45,7 +46,8 @@ impl EventHandler for Handler {
 impl Handler {
     async fn on_command(&self, ctx: &Context, cmd: CommandInteraction) {
         let result = match cmd.data.name.as_str() {
-            whitelist::NAME => whitelist::run(&cmd, &self.db),
+            whitelist::PLAYER => whitelist::run_player(&cmd, &self.db),
+            whitelist::STAFF => whitelist::run_staff(&cmd, &self.db),
             invite::PLAYER => invite::run_player(&cmd, &self.db),
             invite::STAFF => invite::run_staff(&cmd, &self.db),
             _ => return,
