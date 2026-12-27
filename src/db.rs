@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS whitelist_entries (
     reviewed_by INTEGER,
     reviewed_at INTEGER,
     card_posted INTEGER NOT NULL DEFAULT 0,
+    role_given  INTEGER NOT NULL DEFAULT 0,
     reg_date    INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_entry_per_mc
@@ -198,6 +199,18 @@ pub struct Redemption {
     pub reg_date: i64,
 }
 
+/// An entry whose player's Discord role doesn't match the whitelist yet.
+#[derive(Debug, PartialEq)]
+pub struct RoleChange {
+    pub entry_id: i64,
+    pub dc_id: i64,
+    /// Whether this entry is approved.
+    pub approved: bool,
+    /// Whether the player should have the role. Someone who was removed and joined
+    /// again has an old entry too, and that one must not cost them the role.
+    pub give: bool,
+}
+
 #[derive(Debug)]
 pub enum DbError {
     UnknownCode,
@@ -252,6 +265,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(1))?;
         conn.execute_batch(SCHEMA)?;
+        upgrade(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -348,6 +362,38 @@ impl Db {
             [],
         )?;
         Ok(count)
+    }
+
+    pub fn role_changes(&self) -> Result<Vec<RoleChange>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT w.id, w.dc_id, w.status = 'approved',
+                    EXISTS (SELECT 1 FROM whitelist_entries other
+                            WHERE other.dc_id = w.dc_id AND other.status = 'approved')
+             FROM whitelist_entries w
+             WHERE w.role_given != (w.status = 'approved')
+             ORDER BY w.id",
+        )?;
+        let changes = stmt
+            .query_map([], |r| {
+                Ok(RoleChange {
+                    entry_id: r.get(0)?,
+                    dc_id: r.get(1)?,
+                    approved: r.get(2)?,
+                    give: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(changes)
+    }
+
+    pub fn mark_role_changed(&self, change: &RoleChange) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE whitelist_entries SET role_given = ?2 WHERE id = ?1",
+            params![change.entry_id, change.approved],
+        )?;
+        Ok(())
     }
 
     pub fn create_staff_invite(&self, staff: i64, uses: i64, days: Option<i64>) -> Result<Invite> {
@@ -449,6 +495,22 @@ impl Db {
         )?;
         Ok(())
     }
+}
+
+/// Adds what databases from older versions of the bot don't have yet.
+fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
+    let has_role_given: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('whitelist_entries')
+                        WHERE name = 'role_given')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_role_given {
+        conn.execute_batch(
+            "ALTER TABLE whitelist_entries ADD COLUMN role_given INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    Ok(())
 }
 
 fn setting(conn: &Connection, key: &str) -> rusqlite::Result<i64> {
@@ -629,6 +691,68 @@ mod tests {
         db.set_setting(REVIEW_PLAYERS, 0).unwrap();
         let status = db.redeem(&code, "Bob", BOB, "bob").unwrap();
         assert_eq!(status, Status::Approved);
+    }
+
+    /// Applies every waiting role change and returns them as (player, give).
+    fn sync_roles(db: &Db) -> Vec<(i64, bool)> {
+        let changes = db.role_changes().unwrap();
+        for change in &changes {
+            db.mark_role_changed(change).unwrap();
+        }
+        changes.iter().map(|c| (c.dc_id, c.give)).collect()
+    }
+
+    #[test]
+    fn only_approved_players_get_the_role() {
+        let db = db_with_alice();
+        assert_eq!(sync_roles(&db), [(ALICE, true)]);
+        assert_eq!(sync_roles(&db), []);
+
+        let code = db.create_player_invite(ALICE).unwrap().code;
+        db.redeem(&code, "Bob", BOB, "bob").unwrap();
+        assert_eq!(sync_roles(&db), []);
+
+        let id = db.unposted_reviews().unwrap()[0].id;
+        db.review(id, Status::Approved, STAFF).unwrap();
+        assert_eq!(sync_roles(&db), [(BOB, true)]);
+
+        db.remove_player("Alice", STAFF).unwrap();
+        assert_eq!(sync_roles(&db), [(ALICE, false)]);
+    }
+
+    #[test]
+    fn rejoining_keeps_the_role() {
+        let db = db_with_alice();
+        sync_roles(&db);
+
+        // Removed and back again before the bot could update the role.
+        db.remove_player("Alice", STAFF).unwrap();
+        let code = db.create_staff_invite(STAFF, 1, None).unwrap().code;
+        db.redeem(&code, "Alice", ALICE, "alice").unwrap();
+
+        assert_eq!(sync_roles(&db), [(ALICE, true), (ALICE, true)]);
+        assert_eq!(sync_roles(&db), []);
+    }
+
+    #[test]
+    fn older_databases_are_upgraded() {
+        let path = std::env::temp_dir().join(format!("kiyoshi-old-{}.db", std::process::id()));
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&SCHEMA.replace("role_given  INTEGER NOT NULL DEFAULT 0,", ""))
+            .unwrap();
+        old.execute_batch(
+            "INSERT INTO invites (code, created_by, by_staff, max_uses) VALUES ('A', 900, 1, 1);
+             INSERT INTO whitelist_entries (mc_uname, dc_id, dc_uname, invite_id, status)
+             VALUES ('Alice', 1, 'alice', 1, 'approved');",
+        )
+        .unwrap();
+        drop(old);
+
+        let first = Db::open(&path).map(|db| sync_roles(&db));
+        let second = Db::open(&path).map(|db| sync_roles(&db));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(first.unwrap(), [(ALICE, true)]);
+        assert_eq!(second.unwrap(), []);
     }
 
     #[test]
