@@ -1,16 +1,7 @@
-use serenity::async_trait;
-use serenity::model::gateway::Ready;
+mod handler;
+
 use serenity::prelude::*;
 use std::env;
-
-struct Handler;
-
-#[async_trait]
-impl EventHandler for Handler {
-    async fn ready(&self, _: Context, ready: Ready) {
-        println!("{} is connected", ready.user.name);
-    }
-}
 
 #[tokio::main]
 async fn main() {
@@ -20,7 +11,7 @@ async fn main() {
     let intents = GatewayIntents::GUILD_MESSAGES | GatewayIntents::MESSAGE_CONTENT;
 
     let mut client = Client::builder(&token, intents)
-        .event_handler(Handler)
+        .event_handler(handler::Handler)
         .await
         .expect("Error creating client");
 
