@@ -7,15 +7,17 @@ A Discord bot that manages the whitelist of an offline-mode Minecraft server. Pl
 ## Setup
 
 1. Create a private staff channel. The bot needs View Channel, Send Messages and Embed Links in it.
-2. Create `.env` in the project root:
+2. Create a role for whitelisted players. The bot needs Manage Roles, and its own role must be above this one in the role list.
+3. Create `.env` in the project root:
 
    | Key | Value |
    |---|---|
    | `DISCORD_TOKEN` | Bot token from the Discord Developer Portal |
    | `GUILD_ID` | Your Discord server's ID |
    | `REVIEW_CHANNEL_ID` | The private staff channel's ID |
+   | `WHITELIST_ROLE_ID` | The whitelisted players' role ID |
 
-3. Run `cargo run`. It creates `kiyoshi.db` on first start.
+4. Run `cargo run`. It creates `kiyoshi.db` on first start.
 
 Nobody can join without a code, so staff start by making one for themselves.
 
@@ -25,6 +27,15 @@ Nobody can join without a code, so staff start by making one for themselves.
 2. The new player runs `/redeem` with the code and their Minecraft username.
 3. Staff codes approve them right away. Player codes post a card in the staff channel, where staff press Approve or Deny. The decision is final.
 4. The player gets a DM with the staff decision.
+
+Approved players get the whitelist role, and lose it when staff remove them. The bot never touches any other role.
+
+### Bringing in players who were here first
+
+1. Make a shared code with `/code create uses:100 days:7`.
+2. Post it where only current players can see it, and ask them to run `/redeem`.
+3. Run `/code revoke` once everyone is in.
+4. Move channel permissions over to the whitelist role.
 
 ## Commands
 
@@ -64,7 +75,7 @@ Each Discord account gets one Minecraft username. To change a name, staff remove
 | File | Job |
 |---|---|
 | `src/main.rs` | Reads `.env`, opens the database, starts the bot |
-| `src/handler.rs` | Receives Discord events and sends every reply, card and DM |
+| `src/handler.rs` | Receives Discord events, sends every reply, card and DM, and updates roles |
 | `src/whitelist.rs` | `/redeem` and `/whitelist` |
 | `src/invite.rs` | `/invite` and `/code` |
 | `src/review.rs` | The review card: its look, its buttons and the DM text |
@@ -83,5 +94,6 @@ To change a rule, start in `db.rs`. To change how something looks, start in `rev
 
 ## Next
 
+- [ ] Give the role back to players who leave the server and return
 - [ ] Give the database its own thread, so it never blocks the bot
 - [ ] Sync the whitelist to the Minecraft server over RCON
