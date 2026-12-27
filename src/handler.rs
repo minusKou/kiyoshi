@@ -1,7 +1,7 @@
 use serenity::all::{
     ChannelId, CommandInteraction, ComponentInteraction, CreateInteractionResponse,
     CreateInteractionResponseFollowup, CreateInteractionResponseMessage, CreateMessage, GuildId,
-    Interaction, UserId,
+    Http, HttpError, Interaction, RoleId, UserId,
 };
 use serenity::async_trait;
 use serenity::model::gateway::Ready;
@@ -11,10 +11,14 @@ use crate::db::{Application, Db, DbError};
 use crate::review::{self, Decision};
 use crate::{invite, presence, whitelist};
 
+/// Discord's error codes for a player who left the server or deleted their account.
+const PLAYER_GONE: [isize; 2] = [10007, 10013];
+
 pub struct Handler {
     pub db: Db,
     pub guild_id: GuildId,
     pub review_channel: ChannelId,
+    pub whitelist_role: RoleId,
 }
 
 #[async_trait]
@@ -33,8 +37,9 @@ impl EventHandler for Handler {
             eprintln!("Failed to register commands: {why:?}");
         }
 
-        // Cards that couldn't be posted earlier, such as while the bot was offline.
+        // Catch up on anything that failed earlier.
         self.post_reviews(&ctx).await;
+        self.sync_roles(&ctx.http).await;
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
@@ -62,6 +67,7 @@ impl Handler {
         }
 
         self.post_reviews(ctx).await;
+        self.sync_roles(&ctx.http).await;
     }
 
     async fn on_press(&self, ctx: &Context, press: ComponentInteraction) {
@@ -92,6 +98,7 @@ impl Handler {
             eprintln!("Failed to respond: {why:?}");
         }
         if let Some(app) = reviewed {
+            self.sync_roles(&ctx.http).await;
             self.notify_player(ctx, &press, &app).await;
         }
     }
@@ -131,6 +138,46 @@ impl Handler {
             }
             if let Err(why) = self.db.mark_posted(app.id) {
                 eprintln!("Failed to mark card as posted: {why:?}");
+            }
+        }
+    }
+
+    /// Gives or removes the whitelist role for everyone it doesn't match yet.
+    /// Only touches that one role, so players keep all their others.
+    async fn sync_roles(&self, http: &Http) {
+        let changes = match self.db.role_changes() {
+            Ok(changes) => changes,
+            Err(why) => {
+                eprintln!("Failed to load role changes: {why:?}");
+                return;
+            }
+        };
+
+        for change in changes {
+            let (guild, role) = (self.guild_id, self.whitelist_role);
+            let player = UserId::new(change.dc_id as u64);
+            let result = if change.give {
+                http.add_member_role(guild, player, role, Some("Whitelisted"))
+                    .await
+            } else {
+                http.remove_member_role(guild, player, role, Some("Not whitelisted"))
+                    .await
+            };
+
+            match result {
+                Ok(()) => {}
+                Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(why)))
+                    if PLAYER_GONE.contains(&why.error.code) => {}
+                Err(why) => {
+                    eprintln!(
+                        "Failed to change the whitelist role. The bot needs Manage Roles, and its \
+                         own role must be above the whitelist role: {why:?}"
+                    );
+                    return;
+                }
+            }
+            if let Err(why) = self.db.mark_role_changed(&change) {
+                eprintln!("Failed to save role change: {why:?}");
             }
         }
     }

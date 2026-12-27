@@ -6,7 +6,7 @@ mod presence;
 mod review;
 mod whitelist;
 
-use serenity::all::{ChannelId, GuildId};
+use serenity::all::{ChannelId, GuildId, RoleId};
 use serenity::prelude::*;
 use std::env;
 
@@ -23,6 +23,10 @@ async fn main() {
         .expect("Expected REVIEW_CHANNEL_ID in env")
         .parse()
         .expect("REVIEW_CHANNEL_ID must be a number");
+    let whitelist_role: RoleId = env::var("WHITELIST_ROLE_ID")
+        .expect("Expected WHITELIST_ROLE_ID in env")
+        .parse()
+        .expect("WHITELIST_ROLE_ID must be a number");
 
     let db = db::Db::open("kiyoshi.db")
         .expect("Failed to open database. Is another copy of the bot running?");
@@ -32,6 +36,7 @@ async fn main() {
             db,
             guild_id,
             review_channel,
+            whitelist_role,
         })
         .await
         .expect("Error creating client");
