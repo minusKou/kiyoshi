@@ -23,7 +23,7 @@ Nobody can join without a code, so staff start by making one for themselves.
 
 1. Someone creates a code: staff with `/invite-admin create`, or a whitelisted player with `/invite create`.
 2. The new player runs `/whitelist` with the code and their Minecraft username.
-3. Staff codes approve them right away. Player codes post a card in the staff channel, where staff press Approve or Deny.
+3. Staff codes approve them right away. Player codes post a card in the staff channel, where staff press Approve or Deny. The decision is final.
 4. The player gets a DM with the staff decision.
 
 ## Commands
@@ -40,7 +40,7 @@ Nobody can join without a code, so staff start by making one for themselves.
 | `/invite-admin edit` | Staff | Change a code's uses or expiry |
 | `/invite-admin revoke` | Staff | Disable a code but keep its history |
 | `/invite-admin limit` | Staff | Set how many invites each player gets (default 3) |
-| `/invite-admin review` | Staff | Turn review of player codes on or off (default on) |
+| `/invite-admin review` | Staff | Choose if player codes need staff approval (`True`, default) or are auto-approved (`False`) |
 | `/invite-admin pending` | Staff | Post the waiting review cards again |
 
 Staff means anyone with the Manage Server permission.
@@ -71,6 +71,5 @@ To change a rule, start in `db.rs`. To change how something looks, start in `rev
 
 ## Next
 
-- [ ] Try the invite and review flow in Discord
 - [ ] Give the database its own thread, so it never blocks the bot
 - [ ] Sync the whitelist to the Minecraft server over RCON

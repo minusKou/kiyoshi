@@ -283,17 +283,15 @@ impl Db {
         Ok(status)
     }
 
-    /// Moves an application between statuses, but only if it is still in `from`.
-    pub fn review(&self, id: i64, from: Status, to: Status, staff: i64) -> Result<Application> {
+    /// Approves or denies an application, but only while it is still pending.
+    pub fn review(&self, id: i64, status: Status, staff: i64) -> Result<Application> {
         let conn = self.conn.lock().unwrap();
-        let changed = conn
-            .execute(
-                "UPDATE whitelist_entries
-                 SET status = ?3, reviewed_by = ?4, reviewed_at = unixepoch()
-                 WHERE id = ?1 AND status = ?2",
-                params![id, from, to, staff],
-            )
-            .map_err(conflict)?;
+        let changed = conn.execute(
+            "UPDATE whitelist_entries
+             SET status = ?2, reviewed_by = ?3, reviewed_at = unixepoch()
+             WHERE id = ?1 AND status = 'pending'",
+            params![id, status, staff],
+        )?;
         if changed == 0 {
             return Err(DbError::AlreadyReviewed);
         }
@@ -612,9 +610,7 @@ mod tests {
         assert!(db.unposted_reviews().unwrap().is_empty());
         assert_eq!(db.repost_pending().unwrap(), 1);
 
-        let done = db
-            .review(id, Status::Pending, Status::Approved, STAFF)
-            .unwrap();
+        let done = db.review(id, Status::Approved, STAFF).unwrap();
         assert_eq!(
             (done.status, done.reviewed_by),
             (Status::Approved, Some(STAFF))
@@ -622,7 +618,7 @@ mod tests {
         assert!(done.reviewed_at.is_some());
 
         // A second click on the old card changes nothing.
-        let late = db.review(id, Status::Pending, Status::Denied, STAFF);
+        let late = db.review(id, Status::Denied, STAFF);
         assert!(matches!(late, Err(DbError::AlreadyReviewed)));
     }
 
@@ -643,12 +639,11 @@ mod tests {
 
         db.redeem(&first, "Notch", BOB, "impostor").unwrap();
         let id = db.unposted_reviews().unwrap()[0].id;
-        db.review(id, Status::Pending, Status::Denied, STAFF)
-            .unwrap();
+        db.review(id, Status::Denied, STAFF).unwrap();
 
         db.redeem(&second, "notch", CAT, "real").unwrap();
-        let undo = db.review(id, Status::Denied, Status::Approved, STAFF);
-        assert!(matches!(undo, Err(DbError::AlreadyRegistered)));
+        let undo = db.review(id, Status::Approved, STAFF);
+        assert!(matches!(undo, Err(DbError::AlreadyReviewed)));
     }
 
     #[test]

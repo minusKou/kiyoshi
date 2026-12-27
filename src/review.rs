@@ -4,25 +4,23 @@ use serenity::all::{
 
 use crate::db::{Application, Db, Result, Status};
 
-/// What a button does, stored in its custom_id as `review:<id>:<from>:<to>`.
+/// What a button does, stored in its custom_id as `review:<id>:<status>`.
 pub struct Decision {
     id: i64,
-    from: Status,
-    to: Status,
+    status: Status,
 }
 
 impl Decision {
     pub fn parse(custom_id: &str) -> Option<Self> {
-        let mut parts = custom_id.strip_prefix("review:")?.split(':');
+        let (id, status) = custom_id.strip_prefix("review:")?.split_once(':')?;
         Some(Self {
-            id: parts.next()?.parse().ok()?,
-            from: Status::parse(parts.next()?)?,
-            to: Status::parse(parts.next()?)?,
+            id: id.parse().ok()?,
+            status: Status::parse(status)?,
         })
     }
 
     pub fn apply(&self, db: &Db, staff: i64) -> Result<Application> {
-        db.review(self.id, self.from, self.to, staff)
+        db.review(self.id, self.status, staff)
     }
 }
 
@@ -66,21 +64,21 @@ pub fn dm(app: &Application) -> String {
     )
 }
 
-/// The buttons that make sense for the current status.
+/// Approve and Deny while a request is waiting, then nothing: decisions are final.
 pub fn buttons(app: &Application) -> Vec<CreateActionRow> {
-    let button = |to: Status, label: &str, style| {
-        let custom_id = format!("review:{}:{}:{}", app.id, app.status.as_str(), to.as_str());
-        CreateButton::new(custom_id).label(label).style(style)
-    };
+    if app.status != Status::Pending {
+        return vec![];
+    }
 
-    let mut row = vec![];
-    if app.status != Status::Approved {
-        row.push(button(Status::Approved, "Approve", ButtonStyle::Success));
-    }
-    if app.status != Status::Denied {
-        row.push(button(Status::Denied, "Deny", ButtonStyle::Danger));
-    }
-    vec![CreateActionRow::Buttons(row)]
+    let button = |status: Status, label: &str, style| {
+        CreateButton::new(format!("review:{}:{}", app.id, status.as_str()))
+            .label(label)
+            .style(style)
+    };
+    vec![CreateActionRow::Buttons(vec![
+        button(Status::Approved, "Approve", ButtonStyle::Success),
+        button(Status::Denied, "Deny", ButtonStyle::Danger),
+    ])]
 }
 
 #[cfg(test)]
@@ -89,19 +87,37 @@ mod tests {
 
     #[test]
     fn reads_only_its_own_button_ids() {
-        let decision = Decision::parse("review:12:pending:approved").unwrap();
-        assert_eq!(decision.id, 12);
-        assert_eq!(decision.from, Status::Pending);
-        assert_eq!(decision.to, Status::Approved);
+        let decision = Decision::parse("review:12:approved").unwrap();
+        assert_eq!((decision.id, decision.status), (12, Status::Approved));
 
         for bad in [
             "",
             "other:1",
-            "review:x:pending:denied",
-            "review:1:pending",
-            "review:1:pending:op",
+            "review:x:denied",
+            "review:1",
+            "review:1:approved:denied",
         ] {
             assert!(Decision::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn buttons_disappear_after_a_decision() {
+        let mut app = Application {
+            id: 1,
+            mc_uname: "Bob".into(),
+            dc_id: 2,
+            status: Status::Pending,
+            reviewed_by: None,
+            reviewed_at: None,
+            code: "ABCD1234".into(),
+            invited_by: 1,
+        };
+        assert_eq!(buttons(&app).len(), 1);
+
+        for status in [Status::Approved, Status::Denied] {
+            app.status = status;
+            assert!(buttons(&app).is_empty());
         }
     }
 }
