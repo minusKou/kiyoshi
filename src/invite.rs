@@ -2,11 +2,11 @@ use serenity::all::{
     CommandInteraction, CommandOptionType, CreateCommand, CreateCommandOption, Permissions,
 };
 
-use crate::db::{Db, Invite, PLAYER_LIMIT, REVIEW_PLAYERS, Result};
-use crate::options;
+use crate::db::{Db, Invite, Result};
+use crate::options::{self, number, sub};
 
 pub const PLAYER: &str = "invite";
-pub const STAFF: &str = "invite-admin";
+pub const STAFF: &str = "code";
 
 pub fn register_player() -> CreateCommand {
     CreateCommand::new(PLAYER)
@@ -49,25 +49,6 @@ pub fn register_staff() -> CreateCommand {
                 .add_sub_option(number("days", "New expiry, in days from now", 1, 365)),
         )
         .add_option(sub("revoke", "Disable a code").add_sub_option(code()))
-        .add_option(
-            sub("limit", "Set how many players each player can invite")
-                .add_sub_option(number("count", "Invites per player", 0, 50).required(true)),
-        )
-        .add_option(
-            sub(
-                "review",
-                "Choose whether codes made by players need staff approval",
-            )
-            .add_sub_option(
-                CreateCommandOption::new(
-                    CommandOptionType::Boolean,
-                    "enabled",
-                    "True: staff approve each player. False: approved right away",
-                )
-                .required(true),
-            ),
-        )
-        .add_option(sub("pending", "Post the cards waiting for review again"))
 }
 
 pub fn run_player(cmd: &CommandInteraction, db: &Db) -> Result<String> {
@@ -110,20 +91,6 @@ pub fn run_staff(cmd: &CommandInteraction, db: &Db) -> Result<String> {
         }
         "edit" => Ok(describe(&db.edit_invite(code, uses, days)?)),
         "revoke" => Ok(describe(&db.revoke_invite(code)?)),
-        "limit" => {
-            let count = options::int(&opts, "count").unwrap_or(3);
-            db.set_setting(PLAYER_LIMIT, count)?;
-            Ok(format!("Each player can now invite {count}."))
-        }
-        "review" => {
-            let enabled = options::flag(&opts, "enabled").unwrap_or(true);
-            db.set_setting(REVIEW_PLAYERS, enabled.into())?;
-            Ok(match enabled {
-                true => "Codes made by players now need staff approval.".into(),
-                false => "Codes made by players now approve right away.".into(),
-            })
-        }
-        "pending" => Ok(format!("Reposting {} card(s).", db.repost_pending()?)),
         _ => Ok("Unknown subcommand.".into()),
     }
 }
@@ -144,16 +111,6 @@ fn describe_all(invites: &[Invite]) -> String {
         return "No invite codes yet.".into();
     }
     invites.iter().map(describe).collect::<Vec<_>>().join("\n")
-}
-
-fn sub(name: &str, description: &str) -> CreateCommandOption {
-    CreateCommandOption::new(CommandOptionType::SubCommand, name, description)
-}
-
-fn number(name: &str, description: &str, min: u64, max: u64) -> CreateCommandOption {
-    CreateCommandOption::new(CommandOptionType::Integer, name, description)
-        .min_int_value(min)
-        .max_int_value(max)
 }
 
 fn code() -> CreateCommandOption {

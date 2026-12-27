@@ -1,4 +1,16 @@
-use serenity::all::{CommandInteraction, ResolvedOption, ResolvedValue};
+use serenity::all::{
+    CommandInteraction, CommandOptionType, CreateCommandOption, ResolvedOption, ResolvedValue,
+};
+
+pub fn sub(name: &str, description: &str) -> CreateCommandOption {
+    CreateCommandOption::new(CommandOptionType::SubCommand, name, description)
+}
+
+pub fn number(name: &str, description: &str, min: u64, max: u64) -> CreateCommandOption {
+    CreateCommandOption::new(CommandOptionType::Integer, name, description)
+        .min_int_value(min)
+        .max_int_value(max)
+}
 
 /// The subcommand's name and its options, such as `create` in `/invite create`.
 pub fn subcommand(cmd: &CommandInteraction) -> (&str, Vec<ResolvedOption<'_>>) {
