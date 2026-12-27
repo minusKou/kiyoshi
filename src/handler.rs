@@ -1,15 +1,154 @@
+use serenity::all::{
+    ChannelId, CommandInteraction, ComponentInteraction, CreateInteractionResponse,
+    CreateInteractionResponseFollowup, CreateInteractionResponseMessage, CreateMessage, GuildId,
+    Interaction, UserId,
+};
 use serenity::async_trait;
 use serenity::model::gateway::Ready;
 use serenity::prelude::*;
 
-use crate::presence;
+use crate::db::{Application, Db, DbError};
+use crate::review::{self, Decision};
+use crate::{invite, presence, whitelist};
 
-pub struct Handler;
+pub struct Handler {
+    pub db: Db,
+    pub guild_id: GuildId,
+    pub review_channel: ChannelId,
+}
 
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
         println!("{} is connected!", ready.user.name);
         presence::apply_custom_presence(&ctx);
+
+        let commands = vec![
+            whitelist::register_player(),
+            whitelist::register_staff(),
+            invite::register_player(),
+            invite::register_staff(),
+        ];
+        if let Err(why) = self.guild_id.set_commands(&ctx.http, commands).await {
+            eprintln!("Failed to register commands: {why:?}");
+        }
+
+        // Cards that couldn't be posted earlier, such as while the bot was offline.
+        self.post_reviews(&ctx).await;
     }
+
+    async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
+        match interaction {
+            Interaction::Command(cmd) => self.on_command(&ctx, cmd).await,
+            Interaction::Component(press) => self.on_press(&ctx, press).await,
+            _ => {}
+        }
+    }
+}
+
+impl Handler {
+    async fn on_command(&self, ctx: &Context, cmd: CommandInteraction) {
+        let result = match cmd.data.name.as_str() {
+            whitelist::PLAYER => whitelist::run_player(&cmd, &self.db),
+            whitelist::STAFF => whitelist::run_staff(&cmd, &self.db),
+            invite::PLAYER => invite::run_player(&cmd, &self.db),
+            invite::STAFF => invite::run_staff(&cmd, &self.db),
+            _ => return,
+        };
+
+        let response = private(result.unwrap_or_else(explain));
+        if let Err(why) = cmd.create_response(&ctx.http, response).await {
+            eprintln!("Failed to respond: {why:?}");
+        }
+
+        self.post_reviews(ctx).await;
+    }
+
+    async fn on_press(&self, ctx: &Context, press: ComponentInteraction) {
+        let Some(decision) = Decision::parse(&press.data.custom_id) else {
+            return;
+        };
+
+        if !review::is_staff(&press) {
+            let response = private("Only staff can review requests.".into());
+            if let Err(why) = press.create_response(&ctx.http, response).await {
+                eprintln!("Failed to respond: {why:?}");
+            }
+            return;
+        }
+
+        let result = decision.apply(&self.db, press.user.id.into());
+        let (response, reviewed) = match result {
+            Ok(app) => {
+                let card = CreateInteractionResponseMessage::new()
+                    .embed(review::embed(&app))
+                    .components(review::buttons(&app));
+                (CreateInteractionResponse::UpdateMessage(card), Some(app))
+            }
+            Err(err) => (private(explain(err)), None),
+        };
+
+        if let Err(why) = press.create_response(&ctx.http, response).await {
+            eprintln!("Failed to respond: {why:?}");
+        }
+        if let Some(app) = reviewed {
+            self.notify_player(ctx, &press, &app).await;
+        }
+    }
+
+    /// DMs the player, and tells the staff member if that didn't work.
+    async fn notify_player(&self, ctx: &Context, press: &ComponentInteraction, app: &Application) {
+        let player = UserId::new(app.dc_id as u64);
+        let message = CreateMessage::new().content(review::dm(app));
+
+        if let Err(why) = player.direct_message(ctx, message).await {
+            eprintln!("Failed to DM player: {why:?}");
+            let note = CreateInteractionResponseFollowup::new()
+                .content(format!("Saved, but I couldn't DM <@{player}>."))
+                .ephemeral(true);
+            if let Err(why) = press.create_followup(&ctx.http, note).await {
+                eprintln!("Failed to send follow-up: {why:?}");
+            }
+        }
+    }
+
+    async fn post_reviews(&self, ctx: &Context) {
+        let apps = match self.db.unposted_reviews() {
+            Ok(apps) => apps,
+            Err(why) => {
+                eprintln!("Failed to load reviews: {why:?}");
+                return;
+            }
+        };
+
+        for app in apps {
+            let card = CreateMessage::new()
+                .embed(review::embed(&app))
+                .components(review::buttons(&app));
+            if let Err(why) = self.review_channel.send_message(&ctx.http, card).await {
+                eprintln!("Failed to post review card: {why:?}");
+                return;
+            }
+            if let Err(why) = self.db.mark_posted(app.id) {
+                eprintln!("Failed to mark card as posted: {why:?}");
+            }
+        }
+    }
+}
+
+/// A reply only the person who used the command or button can see.
+fn private(text: String) -> CreateInteractionResponse {
+    CreateInteractionResponse::Message(
+        CreateInteractionResponseMessage::new()
+            .content(text)
+            .ephemeral(true),
+    )
+}
+
+/// Logs database failures and returns the message to show.
+fn explain(err: DbError) -> String {
+    if let DbError::Sqlite(why) = &err {
+        eprintln!("Database error: {why:?}");
+    }
+    err.to_string()
 }
