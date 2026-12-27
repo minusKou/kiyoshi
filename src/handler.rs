@@ -32,6 +32,9 @@ impl EventHandler for Handler {
         if let Err(why) = self.guild_id.set_commands(&ctx.http, commands).await {
             eprintln!("Failed to register commands: {why:?}");
         }
+
+        // Cards that couldn't be posted earlier, such as while the bot was offline.
+        self.post_reviews(&ctx).await;
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
