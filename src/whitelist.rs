@@ -8,6 +8,9 @@ use crate::options::{self, number, sub};
 pub const PLAYER: &str = "redeem";
 pub const STAFF: &str = "whitelist";
 
+const JAVA: &str = "java";
+const BEDROCK: &str = "bedrock";
+
 pub fn register_player() -> CreateCommand {
     CreateCommand::new(PLAYER)
         .description("Use an invite code to join the Minecraft server")
@@ -18,12 +21,21 @@ pub fn register_player() -> CreateCommand {
         .add_option(
             CreateCommandOption::new(
                 CommandOptionType::String,
-                "username",
-                "Your Minecraft username",
+                "edition",
+                "Which Minecraft do you play?",
             )
             .required(true)
-            .min_length(3)
-            .max_length(16),
+            .add_string_choice("Java (PC)", JAVA)
+            .add_string_choice("Bedrock (phone, console, Windows)", BEDROCK),
+        )
+        .add_option(
+            CreateCommandOption::new(
+                CommandOptionType::String,
+                "username",
+                "Your Minecraft username, or your gamertag on Bedrock",
+            )
+            .required(true)
+            .max_length(20),
         )
 }
 
@@ -68,13 +80,20 @@ pub fn register_staff() -> CreateCommand {
 pub fn run_player(cmd: &CommandInteraction, db: &Db) -> Result<String> {
     let opts = cmd.data.options();
     let code = options::text(&opts, "code").unwrap_or_default();
-    let username = options::text(&opts, "username").unwrap_or_default();
+    let typed = options::text(&opts, "username").unwrap_or_default().trim();
 
-    if !is_valid_username(username) {
-        return Ok("Usernames are 3-16 characters: letters, numbers and underscores.".into());
-    }
+    let username = match options::text(&opts, "edition") {
+        Some(BEDROCK) => bedrock_username(typed),
+        _ => java_username(typed),
+    };
+    let Some(username) = username else {
+        return Ok(format!(
+            "`{}` doesn't look like a valid name. Check the edition and spelling.",
+            typed.replace('`', "")
+        ));
+    };
 
-    match db.redeem(code, username, cmd.user.id.into(), &cmd.user.name)? {
+    match db.redeem(code, &username, cmd.user.id.into(), &cmd.user.name)? {
         Status::Approved => Ok(format!("`{username}` is now whitelisted.")),
         _ => Ok(format!("`{username}` was sent to staff for review.")),
     }
@@ -115,8 +134,24 @@ pub fn run_staff(cmd: &CommandInteraction, db: &Db) -> Result<String> {
     }
 }
 
-fn is_valid_username(name: &str) -> bool {
-    (3..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+fn java_username(typed: &str) -> Option<String> {
+    let valid = (3..=16).contains(&typed.len())
+        && typed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then(|| typed.to_string())
+}
+
+/// The name Floodgate gives a Bedrock player: a dot, then the gamertag with underscores
+/// for spaces, cut to 16 characters in total.
+fn bedrock_username(typed: &str) -> Option<String> {
+    let gamertag = typed.trim_start_matches('.').replace('#', "");
+    let valid = !gamertag.is_empty()
+        && gamertag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ');
+    valid.then(|| {
+        let name = format!(".{}", gamertag.replace(' ', "_"));
+        name.chars().take(16).collect()
+    })
 }
 
 #[cfg(test)]
@@ -124,17 +159,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_names_that_could_break_a_server_command() {
-        assert!(is_valid_username("Steve_01"));
+    fn java_names_follow_minecraft_rules() {
+        assert_eq!(java_username("Steve_01").as_deref(), Some("Steve_01"));
         for bad in [
             "",
             "ab",
             "has space",
-            "x\nop me",
+            "x\nAlice",
             "seventeen_letters",
             "né_e",
+            ".Bob",
         ] {
-            assert!(!is_valid_username(bad), "{bad}");
+            assert_eq!(java_username(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn bedrock_names_match_what_floodgate_sends() {
+        for (typed, expected) in [
+            ("Cool Guy", ".Cool_Guy"),
+            (".Cool_Guy", ".Cool_Guy"),
+            ("Steve#1234", ".Steve1234"),
+            ("Sixteen Letters1", ".Sixteen_Letters"),
+        ] {
+            assert_eq!(bedrock_username(typed).as_deref(), Some(expected));
+        }
+        for bad in ["", ".", "x\nAlice", "né_e"] {
+            assert_eq!(bedrock_username(bad), None, "{bad}");
         }
     }
 }

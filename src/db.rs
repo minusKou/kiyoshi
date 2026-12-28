@@ -364,6 +364,18 @@ impl Db {
         Ok(count)
     }
 
+    /// Every whitelisted name, exactly as the Minecraft server sees it.
+    pub fn approved_names(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT mc_uname FROM whitelist_entries WHERE status = 'approved' ORDER BY id",
+        )?;
+        let names = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(names)
+    }
+
     pub fn role_changes(&self) -> Result<Vec<RoleChange>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -718,6 +730,21 @@ mod tests {
 
         db.remove_player("Alice", STAFF).unwrap();
         assert_eq!(sync_roles(&db), [(ALICE, false)]);
+    }
+
+    #[test]
+    fn only_approved_names_reach_the_server() {
+        let db = db_with_alice();
+        let code = db.create_player_invite(ALICE).unwrap().code;
+        db.redeem(&code, ".Bob", BOB, "bob").unwrap();
+        assert_eq!(db.approved_names().unwrap(), ["Alice"]);
+
+        let id = db.unposted_reviews().unwrap()[0].id;
+        db.review(id, Status::Approved, STAFF).unwrap();
+        assert_eq!(db.approved_names().unwrap(), ["Alice", ".Bob"]);
+
+        db.remove_player("Alice", STAFF).unwrap();
+        assert_eq!(db.approved_names().unwrap(), [".Bob"]);
     }
 
     #[test]

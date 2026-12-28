@@ -9,6 +9,7 @@ use serenity::prelude::*;
 
 use crate::db::{Application, Db, DbError};
 use crate::review::{self, Decision};
+use crate::server_file::ServerFile;
 use crate::{invite, presence, whitelist};
 
 /// Discord's error codes for a player who left the server or deleted their account.
@@ -19,6 +20,7 @@ pub struct Handler {
     pub guild_id: GuildId,
     pub review_channel: ChannelId,
     pub whitelist_role: RoleId,
+    pub server_file: ServerFile,
 }
 
 #[async_trait]
@@ -38,6 +40,7 @@ impl EventHandler for Handler {
         }
 
         // Catch up on anything that failed earlier.
+        self.update_server();
         self.post_reviews(&ctx).await;
         self.sync_roles(&ctx.http).await;
     }
@@ -60,6 +63,9 @@ impl Handler {
             invite::STAFF => invite::run_staff(&cmd, &self.db),
             _ => return,
         };
+
+        // Before replying, so players can join as soon as they're told they can.
+        self.update_server();
 
         let response = private(result.unwrap_or_else(explain));
         if let Err(why) = cmd.create_response(&ctx.http, response).await {
@@ -84,6 +90,7 @@ impl Handler {
         }
 
         let result = decision.apply(&self.db, press.user.id.into());
+        self.update_server();
         let (response, reviewed) = match result {
             Ok(app) => {
                 let card = CreateInteractionResponseMessage::new()
@@ -139,6 +146,13 @@ impl Handler {
             if let Err(why) = self.db.mark_posted(app.id) {
                 eprintln!("Failed to mark card as posted: {why:?}");
             }
+        }
+    }
+
+    /// Tells the Minecraft server who is whitelisted.
+    fn update_server(&self) {
+        if let Err(why) = self.server_file.update(|| self.db.approved_names()) {
+            eprintln!("Failed to update the Minecraft server's whitelist: {why}");
         }
     }
 

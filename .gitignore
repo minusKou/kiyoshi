@@ -5,3 +5,6 @@
 *.db-wal
 *.db-shm
 *.db-journal
+
+/plugin/.gradle/
+/plugin/build/
